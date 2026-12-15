@@ -4,7 +4,7 @@ import { query, tx } from "./db.js";
 import { authRoutes, loadUser, requireAuth, requirePerm, requirePasswordChange, hashPassword, publicUser, passwordRule, rolesOf, checkPassword, endSessions } from "./auth.js";
 import { controlRoutes, requestAdjustment } from "./controls.js";
 import { buildState } from "./state.js";
-import { addStock, allocateStock, transferStock, returnAllocations } from "./stock.js";
+import { addStock, removeStock, allocateStock, transferStock, returnAllocations } from "./stock.js";
 import { openTill, operationRoutes } from "./operations.js";
 import { businessRoutes } from "./business.js";
 import { emailRoutes } from "./email.js";
@@ -209,6 +209,42 @@ export function apiRouter() {
         lot: { code: b.lot || ref, expiresOn: b.expiresOn } });
       await audit(db, req.user.id, `Received ${b.qty} ${p.unit} ${p.name}`, `${loc.name} · ${b.note}`);
       return { ok: true, name: p.name };
+    });
+    res.json(out);
+  }));
+
+  /** Direct "Set stock on hand" for a product at a location — simple for learners, still fully audited. */
+  r.post("/inventory/set", requireAuth, ah(async (req, res) => {
+    if (!can(req.user.roles, "stock.receive") && !can(req.user.roles, "stock.adjust.direct") && !can(req.user.roles, "products.edit")) {
+      throw new HttpError(403, "Your role can't update stock.");
+    }
+    const b = parse(z.object({
+      sku: z.string().min(1),
+      location: z.string().min(1),
+      qty: z.coerce.number().min(0).max(1e6),
+      note: z.string().trim().max(200).optional(),
+    }), req.body);
+    const out = await tx(async (db) => {
+      const loc = (await db.query("SELECT id, name, active FROM storage_locations WHERE name = $1", [b.location])).rows[0];
+      if (!loc) throw bad("Unknown storage location.");
+      if (!loc.active) throw conflict(`${loc.name} is retired.`);
+      const p = (await db.query("SELECT name, unit FROM products WHERE sku = $1 AND active", [b.sku])).rows[0];
+      if (!p) throw notFound("Product not found.");
+      const target = round3(b.qty);
+      if (p.unit !== "KG" && !Number.isInteger(target)) throw bad(`${p.unit} items must be whole numbers.`);
+      const cur = (await db.query("SELECT qty FROM stock WHERE product_sku = $1 AND location_id = $2 FOR UPDATE", [b.sku, loc.id])).rows[0]?.qty ?? 0;
+      const delta = round3(target - cur);
+      const note = b.note?.trim() || "Direct stock update";
+      const ref = `SET-${Date.now().toString(36).toUpperCase()}`;
+      if (delta > 0) {
+        await addStock(db, { sku: b.sku, locationId: loc.id, qty: delta, kind: "receipt", reference: ref, note, userId: req.user.id });
+      } else if (delta < 0) {
+        await removeStock(db, { sku: b.sku, locationId: loc.id, qty: round3(-delta), kind: "correction", reference: ref, note, userId: req.user.id });
+      }
+      if (delta !== 0) {
+        await audit(db, req.user.id, `Updated ${p.name} stock`, `${loc.name}: ${round3(cur)} → ${target} ${p.unit} (${note})`);
+      }
+      return { ok: true, name: p.name, unit: p.unit, location: loc.name, qty: target };
     });
     res.json(out);
   }));

@@ -250,6 +250,8 @@ export default function App() {
     transfer: (body) => act(() => api("/inventory/transfer", { method: "POST", body }), (r) => `${body.qty} of ${r.name} moved to ${body.to}`),
     adjust: (body) => act(() => api("/inventory/adjust", { method: "POST", body }),
       (r) => r.status === "Pending" ? `${r.code} sent for approval — stock changes once a manager approves` : r.code ? `${r.code} posted — ${r.name} updated` : `${r.name} received`),
+    setStock: (body) => act(() => api("/inventory/set", { method: "POST", body }),
+      (r) => `${r.name} updated to ${r.qty} ${r.unit} at ${r.location}`),
     addProduct: (body) => act(() => api("/products", { method: "POST", body }), (r) => `${r.name} added (${r.sku})`),
     updateProduct: (sku, body, msg = "Product updated") => act(() => api(`/products/${encodeURIComponent(sku)}`, { method: "PATCH", body }), msg),
     addLocation: (body) => act(() => api("/locations", { method: "POST", body }), (r) => `${r.name} added`),
