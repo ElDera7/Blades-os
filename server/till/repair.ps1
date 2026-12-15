@@ -7,7 +7,7 @@
 # Writes what it did to -Out as JSON. With -Plan only, it prints the plan and changes nothing.
 param([string]$Base, [string]$Out, [switch]$Plan)
 $ErrorActionPreference = 'Continue'
-$Pattern = 'LP100|LP-100|Licon|POS[- ]?80|POS[- ]?58|POS[- ]?Printer|Receipt|Thermal|80 ?mm|58 ?mm|XP-|Xprinter|TM-T|Generic / Text Only'
+$Pattern = 'LP100|LP-100|Licon|printer[- ]?80|printer[- ]?58|POS[- ]?80|POS[- ]?58|POS[- ]?Printer|Receipt|Thermal|80 ?mm|58 ?mm|XP-|Xprinter|TM-T|Generic / Text Only'
 $Office = 'PDF|XPS|OneNote|Fax|Send To|Microsoft Print|AnyDesk|Adobe'
 
 # USB printer ports Windows knows, and whether something is plugged into each right now.
