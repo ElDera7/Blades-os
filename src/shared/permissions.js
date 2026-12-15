@@ -52,7 +52,7 @@ export const PERMISSIONS = {
   "stock.adjust.request":   ["Operations Manager", "Storekeeper"],     // request a write-off / count correction
   "stock.adjust.approve":   MGMT,                                      // never your own request
   "stock.adjust.direct":    EXEC,                                      // post without a second approver
-  "products.edit":          EXEC,                                      // products, prices, costs, shelf life
+  "products.edit":          MGMT,                                      // products, prices, costs, shelf life
   "temps.record":           [...MGMT, "Storekeeper", "Production Manager"], // cold-chain readings
   "counts.schedule":        MGMT,                                      // schedule blind stock counts
   "counts.perform":         [...MGMT, "Storekeeper"],                  // count without seeing the system figure
