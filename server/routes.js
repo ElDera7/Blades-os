@@ -52,33 +52,44 @@ export function apiRouter() {
   /* ------------------------------------------------------------ livestock */
   const animalSchema = z.object({
     species: z.enum(["Cattle", "Goat", "Sheep"]),
-    breed: z.string().trim().min(1).max(60),
-    sex: z.enum(["Male", "Female"]),
-    age: z.coerce.number().min(0).max(30),
+    breed: z.string().trim().min(1).max(60).optional(),
+    sex: z.enum(["Male", "Female"]).optional(),
+    age: z.coerce.number().min(0).max(30).optional(),
     weight: z.coerce.number().positive().max(2000),
     cost: money.nullable().optional(),   // purchase cost — only roles with cost access may enter it
     ranch: z.string().trim().min(1),
     pen: z.string().trim().max(30).optional(),
-    health: z.enum(["Healthy", "Under Observation"]),
+    health: z.enum(["Healthy", "Under Observation"]).optional(),
     acquiredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    count: z.coerce.number().int().min(1).max(50).optional(),
   });
+  const DEFAULT_BREEDS = { Cattle: "White Fulani", Goat: "Kano Brown", Sheep: "Yankasa" };
 
   r.post("/livestock", requirePerm("ranch.edit"), ah(async (req, res) => {
     const a = parse(animalSchema, req.body);
     if (a.cost != null && !can(req.user.roles, "costs.view")) throw new HttpError(403, "Purchase costs are entered by management.");
+    const qty = a.count ?? 1;
+    const breed = a.breed || DEFAULT_BREEDS[a.species];
+    const sex = a.sex || "Male";
+    const age = a.age ?? 1.5;
+    const health = a.health || "Healthy";
     const out = await tx(async (db) => {
       const ranch = (await db.query("SELECT id FROM ranches WHERE name = $1 AND active", [a.ranch])).rows[0];
       if (!ranch) throw bad("Unknown or retired ranch.");
-      const n = (await db.query("SELECT nextval('livestock_code_seq') AS n")).rows[0].n;
       const prefix = a.species === "Cattle" ? "COW" : a.species === "Goat" ? "GT" : "SHP";
-      const code = `${prefix}-${String(n).padStart(5, "0")}`;
-      const { rows } = await db.query(
-        `INSERT INTO livestock (code, tag, species, breed, sex, age_years, weight_kg, acquired_on, acquisition_cost, ranch_id, pen, health, vaccination, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::date, (now() AT TIME ZONE 'Africa/Lagos')::date),$9,$10,$11,$12,'Pending','Active') RETURNING code`,
-        [code, `TAG-${1000 + Number(n)}`, a.species, a.breed, a.sex, a.age, a.weight, a.acquiredOn ?? null, a.cost ?? null, ranch.id, a.pen || "Pen 01", a.health]
-      );
-      await audit(db, req.user.id, `Added ${rows[0].code}`, `${a.species} · ${a.breed} · ${a.weight} KG`);
-      return rows[0];
+      const codes = [];
+      for (let i = 0; i < qty; i++) {
+        const n = (await db.query("SELECT nextval('livestock_code_seq') AS n")).rows[0].n;
+        const code = `${prefix}-${String(n).padStart(5, "0")}`;
+        await db.query(
+          `INSERT INTO livestock (code, tag, species, breed, sex, age_years, weight_kg, acquired_on, acquisition_cost, ranch_id, pen, health, vaccination, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::date, (now() AT TIME ZONE 'Africa/Lagos')::date),$9,$10,$11,$12,'Pending','Active')`,
+          [code, `TAG-${1000 + Number(n)}`, a.species, breed, sex, age, a.weight, a.acquiredOn ?? null, a.cost ?? null, ranch.id, a.pen || "Pen 01", health]
+        );
+        codes.push(code);
+      }
+      await audit(db, req.user.id, qty > 1 ? `Added ${qty} ${a.species}` : `Added ${codes[0]}`, `${a.species} · ${breed} · ${a.weight} KG`);
+      return { code: codes[0], count: qty, codes };
     });
     res.status(201).json(out);
   }));
@@ -90,6 +101,10 @@ export function apiRouter() {
       health: z.enum(["Healthy", "Under Observation"]).optional(),
       vaccination: z.string().trim().min(1).max(40).optional(),
       pen: z.string().trim().min(1).max(30).optional(),
+      ranch: z.string().trim().min(1).optional(),
+      breed: z.string().trim().min(1).max(60).optional(),
+      sex: z.enum(["Male", "Female"]).optional(),
+      age: z.coerce.number().min(0).max(30).optional(),
       cost: money.optional(),
     }), req.body);
     if (b.cost !== undefined && !can(req.user.roles, "costs.view")) throw new HttpError(403, "Purchase costs are entered by management.");
@@ -97,10 +112,27 @@ export function apiRouter() {
       const cur = (await db.query("SELECT * FROM livestock WHERE code = $1 FOR UPDATE", [req.params.code])).rows[0];
       if (!cur) throw notFound("Animal not found.");
       if (cur.status === "Processed") throw conflict("This animal has already been processed.");
-      const next = { ...cur, status: b.status ?? cur.status, weight_kg: b.weight ?? cur.weight_kg, health: b.health ?? cur.health, vaccination: b.vaccination ?? cur.vaccination, pen: b.pen ?? cur.pen, cost: b.cost ?? cur.acquisition_cost };
+      let nextRanchId = cur.ranch_id;
+      if (b.ranch) {
+        const rRow = (await db.query("SELECT id FROM ranches WHERE name = $1 AND active", [b.ranch])).rows[0];
+        if (!rRow) throw bad("Unknown or retired ranch.");
+        nextRanchId = rRow.id;
+      }
+      const next = {
+        status: b.status ?? cur.status,
+        weight_kg: b.weight ?? cur.weight_kg,
+        health: b.health ?? cur.health,
+        vaccination: b.vaccination ?? cur.vaccination,
+        pen: b.pen ?? cur.pen,
+        cost: b.cost ?? cur.acquisition_cost,
+        ranch_id: nextRanchId,
+        breed: b.breed ?? cur.breed,
+        sex: b.sex ?? cur.sex,
+        age_years: b.age ?? cur.age_years,
+      };
       await db.query(
-        "UPDATE livestock SET status=$2, weight_kg=$3, health=$4, vaccination=$5, pen=$6, acquisition_cost=$7, updated_at=now() WHERE id=$1",
-        [cur.id, next.status, next.weight_kg, next.health, next.vaccination, next.pen, next.cost]
+        "UPDATE livestock SET status=$2, weight_kg=$3, health=$4, vaccination=$5, pen=$6, acquisition_cost=$7, ranch_id=$8, breed=$9, sex=$10, age_years=$11, updated_at=now() WHERE id=$1",
+        [cur.id, next.status, next.weight_kg, next.health, next.vaccination, next.pen, next.cost, next.ranch_id, next.breed, next.sex, next.age_years]
       );
       const changes = [
         b.status && b.status !== cur.status && `status ${cur.status} → ${b.status}`,
@@ -108,6 +140,7 @@ export function apiRouter() {
         b.health && b.health !== cur.health && `health → ${b.health}`,
         b.vaccination && b.vaccination !== cur.vaccination && `vaccination → ${b.vaccination}`,
         b.pen && b.pen !== cur.pen && `pen → ${b.pen}`,
+        b.ranch && next.ranch_id !== cur.ranch_id && `ranch → ${b.ranch}`,
         b.cost !== undefined && b.cost !== cur.acquisition_cost && `purchase cost ${cur.acquisition_cost == null ? "recorded" : "changed"}: ₦${b.cost.toLocaleString("en-NG")}`,
       ].filter(Boolean);
       if (changes.length) await audit(db, req.user.id, `Updated ${cur.code}`, changes.join(", "));
@@ -439,10 +472,19 @@ export function apiRouter() {
     const sku = b.sku || b.name.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
     if (sku.length < 2) throw bad("Give the product a SKU.");
     const out = await tx(async (db) => {
-      const clash = (await db.query("SELECT sku, active FROM products WHERE sku = $1 OR lower(name) = lower($2)", [sku, b.name])).rows[0];
-      if (clash) throw conflict(clash.sku === sku ? `SKU ${sku} is already used${clash.active ? "" : " by a retired product"}.` : `A product called "${b.name}" already exists.`);
+      const clash = (await db.query("SELECT sku, active, plu FROM products WHERE sku = $1 OR lower(name) = lower($2)", [sku, b.name])).rows[0];
+      if (clash && clash.active) throw conflict(clash.sku === sku ? `SKU ${sku} is already used.` : `A product called "${b.name}" already exists.`);
       const sort = (await db.query("SELECT COALESCE(max(sort), 0) + 1 AS s FROM products")).rows[0].s;
-      const plu = b.plu || (await db.query("SELECT COALESCE(max(plu), 0) + 1 AS n FROM products")).rows[0].n;  // next free PLU
+      const plu = b.plu || clash?.plu || (await db.query("SELECT COALESCE(max(plu), 0) + 1 AS n FROM products")).rows[0].n;  // next free PLU
+      if (clash && !clash.active) {
+        await db.query(
+          `UPDATE products SET name=$2, category=$3, unit=$4, price=$5, cost_price=$6, min_stock=$7, sort=$8, shelf_life_days=$9, barcode=$10, plu=$11, vat_rate=$12, image=$13, track_stock=$14, active=TRUE
+           WHERE sku=$1`,
+          [clash.sku, b.name, b.category, b.unit, b.price, b.costPrice, b.min, sort, b.shelfLife ?? 5, b.barcode || null, plu, b.vatRate ?? 0, b.image || null, b.trackStock ?? true]
+        );
+        await audit(db, req.user.id, `Added product ${b.name}`, `${clash.sku} restored · ₦${b.price.toLocaleString("en-NG")}/${b.unit}`);
+        return { sku: clash.sku, name: b.name };
+      }
       await db.query(
         `INSERT INTO products (sku, name, category, unit, price, cost_price, min_stock, sort, shelf_life_days, barcode, plu, vat_rate, image, track_stock)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,

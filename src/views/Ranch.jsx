@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { Beef, Scissors, Plus, Check, ChevronRight, ArrowDown, Activity, Boxes, Search, Save } from "lucide-react";
+import { Beef, Scissors, Plus, Check, Pencil, ArrowDown, Activity, Boxes, Search, Save, Layers } from "lucide-react";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { C, nairaFmt, kgFmt } from "../lib/theme.js";
 import { TraceModal } from "./Operations.jsx";
 import { ScaleReader, useScale } from "../lib/scale.jsx";
 import { KpiCard, SectionHeader, Btn, StatusPill, Modal, Field, Input, Select, Card, Table, Empty, useBusy } from "../components/ui.jsx";
+import { api } from "../lib/api.js";
 
 const STATUSES = ["Active", "Growing", "Ready for Processing", "Ready for Sale", "Sold"];
 const BREEDS = { Cattle: ["White Fulani", "Sokoto Gudali", "Red Bororo"], Goat: ["Sahel", "Kano Brown", "Sokoto Red"], Sheep: ["Yankasa", "Balami", "Uda"] };
@@ -18,9 +19,11 @@ export function RanchView({ data, actions, permit }) {
   const [limit, setLimit] = useState(25);
   const [selected, setSelected] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [bulkEdit, setBulkEdit] = useState(false);
   const [processing, setProcessing] = useState(null);
 
   const onRanch = livestock.filter((l) => l.status !== "Processed" && l.status !== "Sold");
+  const editableList = livestock.filter((l) => l.status !== "Processed");
   const bySpecies = ["Cattle", "Goat", "Sheep"].map((sp) => ({ name: sp, value: onRanch.filter((l) => l.species === sp).length }));
   const colors = [C.burgundy, C.gold, C.charcoal3];
   const filtered = useMemo(() => {
@@ -35,14 +38,20 @@ export function RanchView({ data, actions, permit }) {
   return (
     <div>
       {selected && (
-        <AnimalProfile animal={livestock.find((a) => a.id === selected) || {}} onClose={() => setSelected(null)} actions={actions} permit={permit}
+        <AnimalProfile animal={livestock.find((a) => a.id === selected) || {}} ranches={data.meta.ranches} onClose={() => setSelected(null)} actions={actions} permit={permit}
           onProcess={(a) => { setSelected(null); setProcessing(a); }} />
       )}
       {adding && <AddAnimalModal ranches={data.meta.ranches} showCost={permit("costs.view")} onClose={() => setAdding(false)} onSave={actions.addAnimal} />}
+      {bulkEdit && <BulkLivestockModal animals={editableList} ranches={data.meta.ranches} showCost={permit("costs.view")} onClose={() => setBulkEdit(false)} actions={actions} />}
       {processing && <ProcessingModal animal={processing} locations={data.meta.locations} onClose={() => setProcessing(null)} onComplete={actions.processBatch} />}
 
       <SectionHeader eyebrow="Ranch Operations" title="Herd Overview & Livestock"
-        action={permit("ranch.edit") && <Btn icon={Plus} small onClick={() => setAdding(true)}>Add Animal</Btn>} />
+        action={permit("ranch.edit") && (
+          <>
+            {editableList.length > 0 && <Btn icon={Layers} small variant="ghost" onClick={() => setBulkEdit(true)}>Bulk Edit Weights & Prices</Btn>}
+            <Btn icon={Plus} small onClick={() => setAdding(true)}>Add Livestock</Btn>
+          </>
+        )} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <KpiCard label="Herd on Ranch" value={stats.herd} sub={`across ${stats.ranches} ranches`} icon={Beef} />
@@ -106,19 +115,26 @@ export function RanchView({ data, actions, permit }) {
             ))}
           </div>
         </div>
-        <Table head={["Animal ID", "Species / Breed", "Sex", "Age", "Weight", "Location", "Health", "Status", ""]} minWidth={900}
-          empty={filtered.length === 0 ? "No animals match." : null}>
+        <Table head={["Animal ID", "Species / Breed", "Weight", "Location", ...(permit("costs.view") ? ["Price / Cost"] : []), "Health", "Status", ""]} minWidth={900}
+          empty={filtered.length === 0 ? "No animals yet. Click Add Livestock above to enter your cattle, goats, or sheep." : null}>
           {filtered.slice(0, limit).map((a) => (
             <tr key={a.id} className="border-t hover:bg-stone-50 cursor-pointer transition-colors" style={{ borderColor: C.rowLine }} onClick={() => setSelected(a.id)}>
               <td className="px-5 py-3 f-mono text-sm font-semibold" style={{ color: C.burgundy }}>{a.id}</td>
-              <td className="px-5 py-3 f-body text-sm" style={{ color: C.ink }}>{a.species} · {a.breed}</td>
-              <td className="px-5 py-3 f-body text-sm" style={{ color: C.muted }}>{a.sex}</td>
-              <td className="px-5 py-3 f-body text-sm" style={{ color: C.muted }}>{a.age}</td>
-              <td className="px-5 py-3 f-mono text-sm" style={{ color: C.ink }}>{a.weight} KG</td>
-              <td className="px-5 py-3 f-body text-sm" style={{ color: C.muted }}>{a.location}</td>
+              <td className="px-5 py-3 f-body text-sm" style={{ color: C.ink }}>{a.species} · {a.breed} <span className="f-body text-xs" style={{ color: C.muted }}>({a.sex}, {a.age})</span></td>
+              <td className="px-5 py-3 f-mono text-sm font-semibold" style={{ color: C.ink }}>{a.weight} KG</td>
+              <td className="px-5 py-3 f-body text-sm" style={{ color: C.muted }}>{a.location} · {a.pen}</td>
+              {permit("costs.view") && (
+                <td className="px-5 py-3 f-mono text-sm" style={{ color: a.acquisitionCost == null ? C.muted : C.ink }}>
+                  {a.acquisitionCost == null ? "Not set" : nairaFmt(a.acquisitionCost)}
+                </td>
+              )}
               <td className="px-5 py-3"><StatusPill status={a.health} /></td>
               <td className="px-5 py-3"><StatusPill status={a.status} /></td>
-              <td className="px-5 py-3"><ChevronRight size={15} style={{ color: C.muted }} /></td>
+              <td className="px-5 py-3 text-right">
+                <Btn small variant="ghost" icon={Pencil} onClick={(e) => { e.stopPropagation(); setSelected(a.id); }}>
+                  {a.status === "Processed" ? "View" : "Edit"}
+                </Btn>
+              </td>
             </tr>
           ))}
         </Table>
@@ -133,101 +149,204 @@ export function RanchView({ data, actions, permit }) {
   );
 }
 
-function AnimalProfile({ animal, onClose, actions, permit, onProcess }) {
+function AnimalProfile({ animal, ranches = [], onClose, actions, permit, onProcess }) {
   const editable = permit("ranch.edit") && animal.status !== "Processed";
   const showCost = animal.acquisitionCost !== undefined;
-  const [form, setForm] = useState({ status: animal.status, weight: String(animal.weight), health: animal.health, vaccination: animal.vaccination, pen: animal.pen, cost: animal.acquisitionCost == null ? "" : String(animal.acquisitionCost) });
+  const [form, setForm] = useState({
+    status: animal.status,
+    weight: String(animal.weight),
+    health: animal.health,
+    vaccination: animal.vaccination,
+    ranch: animal.location,
+    pen: animal.pen,
+    cost: animal.acquisitionCost == null ? "" : String(animal.acquisitionCost),
+  });
   const [busy, run] = useBusy();
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
-  const dirty = form.status !== animal.status || Number(form.weight) !== animal.weight || form.health !== animal.health || form.vaccination !== animal.vaccination || form.pen !== animal.pen
+  const dirty = form.status !== animal.status || Number(form.weight) !== animal.weight || form.health !== animal.health
+    || form.vaccination !== animal.vaccination || form.pen !== animal.pen || form.ranch !== animal.location
     || (showCost && form.cost !== "" && Number(form.cost) !== animal.acquisitionCost);
-  const save = () => run(async () => {
-    const body = {};
-    if (form.status !== animal.status) body.status = form.status;
-    if (Number(form.weight) !== animal.weight) body.weight = Number(form.weight);
-    if (form.health !== animal.health) body.health = form.health;
-    if (form.vaccination !== animal.vaccination) body.vaccination = form.vaccination;
-    if (form.pen !== animal.pen) body.pen = form.pen;
-    if (showCost && form.cost !== "" && Number(form.cost) !== animal.acquisitionCost) body.cost = Number(form.cost);
-    if (await actions.updateAnimal(animal.id, body)) onClose();
-  });
+  const save = (e) => {
+    e?.preventDefault();
+    run(async () => {
+      const body = {};
+      if (form.status !== animal.status) body.status = form.status;
+      if (Number(form.weight) !== animal.weight) body.weight = Number(form.weight);
+      if (form.health !== animal.health) body.health = form.health;
+      if (form.vaccination !== animal.vaccination) body.vaccination = form.vaccination;
+      if (form.ranch && form.ranch !== animal.location) body.ranch = form.ranch;
+      if (form.pen !== animal.pen) body.pen = form.pen;
+      if (showCost && form.cost !== "" && Number(form.cost) !== animal.acquisitionCost) body.cost = Number(form.cost);
+      if (await actions.updateAnimal(animal.id, body)) onClose();
+    });
+  };
 
   return (
-    <Modal title={animal.id} onClose={onClose} wide>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <div className="sm:col-span-2">
-          <div className="flex items-center gap-2 mb-4"><StatusPill status={animal.status} /><StatusPill status={animal.health} /></div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            {[["Tag Number", animal.tag], ["Species", animal.species], ["Breed", animal.breed], ["Sex", animal.sex], ["Age", animal.age],
-              ["Weight", `${animal.weight} KG`], ["Location", animal.location], ["Pen", animal.pen], ["Acquired", animal.acquisitionDate]].map(([l, v]) => (
-              <div key={l}>
-                <div className="f-body text-[10px] uppercase tracking-wide" style={{ color: C.muted }}>{l}</div>
-                <div className="f-mono text-sm font-medium" style={{ color: C.ink }}>{v}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-xl p-4" style={{ background: C.cream }}>
-          {animal.acquisitionCost !== undefined && (<>
-            <div className="f-body text-[10px] uppercase tracking-wide mb-1" style={{ color: C.muted }}>Purchase Cost</div>
-            <div className="f-mono text-xl font-semibold mb-3" style={{ color: animal.acquisitionCost == null ? C.danger : C.burgundy }}>{animal.acquisitionCost == null ? "Not recorded" : nairaFmt(animal.acquisitionCost)}</div>
-          </>)}
-          <div className="f-body text-[10px] uppercase tracking-wide mb-1" style={{ color: C.muted }}>Vaccination</div>
-          <div className="f-body text-sm" style={{ color: C.ink }}>{animal.vaccination}</div>
-        </div>
-      </div>
-
+    <Modal title={`${animal.id} · ${animal.species} (${animal.breed})`} onClose={onClose} wide>
       {editable && (
-        <div className="rounded-xl border p-4 mb-5" style={{ borderColor: C.border }}>
-          <h4 className="f-body text-xs font-semibold uppercase tracking-wide mb-3" style={{ color: C.muted }}>Update Record</h4>
+        <form onSubmit={save} className="rounded-xl border p-4 mb-5" style={{ borderColor: C.border, background: "#fff" }}>
+          <h4 className="f-body text-xs font-semibold uppercase tracking-wide mb-3" style={{ color: C.burgundy }}>Update Weight, Price & Status</h4>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+            <Field label="Weight (KG)"><Input mono type="number" step="0.1" min="1" value={form.weight} onChange={set("weight")} autoFocus /></Field>
+            {showCost && <Field label="Purchase cost / price (₦)"><Input mono type="number" min="0" step="1" value={form.cost} onChange={set("cost")} placeholder="Enter amount" /></Field>}
             <Field label="Status"><Select value={form.status} onChange={set("status")}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</Select></Field>
-            <Field label="Weight (KG)"><Input mono type="number" step="0.1" min="1" value={form.weight} onChange={set("weight")} /></Field>
+            {ranches.length > 0 && (
+              <Field label="Ranch"><Select value={form.ranch} onChange={set("ranch")}>{ranches.map((r) => <option key={r}>{r}</option>)}</Select></Field>
+            )}
+            <Field label="Pen"><Input value={form.pen} onChange={set("pen")} maxLength={30} /></Field>
             <Field label="Health"><Select value={form.health} onChange={set("health")}><option>Healthy</option><option>Under Observation</option></Select></Field>
             <Field label="Vaccination"><Select value={form.vaccination} onChange={set("vaccination")}><option>Up to date</option><option>Pending</option><option>Overdue</option></Select></Field>
-            <Field label="Pen"><Input value={form.pen} onChange={set("pen")} maxLength={30} /></Field>
-            {showCost && <Field label="Purchase cost (₦)"><Input mono type="number" min="0" step="1" value={form.cost} onChange={set("cost")} placeholder="Not recorded" /></Field>}
           </div>
-          <Btn icon={Save} small busy={busy} disabled={!dirty || !(Number(form.weight) > 0)} onClick={save}>Save Changes</Btn>
-        </div>
+          <div className="flex flex-wrap gap-2">
+            <Btn type="submit" icon={Save} small busy={busy} disabled={!dirty || !(Number(form.weight) > 0)}>Save Changes</Btn>
+            {animal.status === "Ready for Processing" && permit("processing.edit") && (
+              <Btn type="button" small variant="gold" icon={Scissors} onClick={() => onProcess(animal)}>Send to Processing</Btn>
+            )}
+          </div>
+        </form>
       )}
 
-      {animal.status === "Ready for Processing" && permit("processing.edit") && (
-        <Btn icon={Scissors} onClick={() => onProcess(animal)}>Create Processing Batch</Btn>
-      )}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl p-4" style={{ background: C.cream }}>
+        {[["Tag Number", animal.tag], ["Sex", animal.sex], ["Age", animal.age], ["Acquired", animal.acquisitionDate]].map(([l, v]) => (
+          <div key={l}>
+            <div className="f-body text-[10px] uppercase tracking-wide" style={{ color: C.muted }}>{l}</div>
+            <div className="f-mono text-xs font-medium" style={{ color: C.ink }}>{v}</div>
+          </div>
+        ))}
+      </div>
     </Modal>
   );
 }
 
 function AddAnimalModal({ ranches, showCost, onClose, onSave }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [form, setForm] = useState({ species: "Cattle", breed: "White Fulani", sex: "Male", age: "1.5", weight: "280", cost: "", ranch: ranches[0], health: "Healthy", pen: "Pen 01", acquiredOn: today });
+  const [form, setForm] = useState({ species: "Cattle", count: "1", breed: "White Fulani", sex: "Male", age: "1.5", weight: "280", cost: "", ranch: ranches[0], health: "Healthy", pen: "Pen 01", acquiredOn: today });
+  const [more, setMore] = useState(false);
   const [busy, run] = useBusy();
-  const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value, ...(k === "species" ? { breed: BREEDS[e.target.value][0] } : {}) }));
-  const valid = Number(form.weight) > 0 && (form.cost === "" || (Number.isInteger(Number(form.cost)) && Number(form.cost) >= 0)) && Number(form.age) >= 0 && form.breed.trim();
-  const save = () => run(async () => {
-    const { cost, ...rest } = form;
-    const r = await onSave({ ...rest, age: Number(form.age), weight: Number(form.weight), ...(showCost && cost !== "" ? { cost: Number(cost) } : {}) });
-    if (r) onClose();
-  });
+  const set = (k) => (e) => setForm((p) => ({
+    ...p,
+    [k]: e.target.value,
+    ...(k === "species" ? { breed: BREEDS[e.target.value][0], weight: e.target.value === "Cattle" ? "280" : e.target.value === "Goat" ? "35" : "45" } : {}),
+  }));
+  const count = Number(form.count);
+  const valid = Number.isInteger(count) && count >= 1 && count <= 50 && Number(form.weight) > 0
+    && (form.cost === "" || (Number.isInteger(Number(form.cost)) && Number(form.cost) >= 0)) && Number(form.age) >= 0 && form.breed.trim();
+  const save = (e) => {
+    e?.preventDefault();
+    run(async () => {
+      const { cost, count: _c, ...rest } = form;
+      const r = await onSave({ ...rest, count, age: Number(form.age), weight: Number(form.weight), ...(showCost && cost !== "" ? { cost: Number(cost) } : {}) });
+      if (r) onClose();
+    });
+  };
   return (
-    <Modal title="Add Animal" onClose={onClose}>
-      <div className="grid grid-cols-2 gap-4 mb-5">
-        <Field label="Species"><Select value={form.species} onChange={set("species")}><option>Cattle</option><option>Goat</option><option>Sheep</option></Select></Field>
-        <Field label="Breed">
-          <Input list="breeds" value={form.breed} onChange={set("breed")} maxLength={60} />
-          <datalist id="breeds">{BREEDS[form.species].map((b) => <option key={b} value={b} />)}</datalist>
-        </Field>
-        <Field label="Sex"><Select value={form.sex} onChange={set("sex")}><option>Male</option><option>Female</option></Select></Field>
-        <Field label="Age (years)"><Input mono type="number" step="0.1" min="0" value={form.age} onChange={set("age")} /></Field>
-        <Field label="Weight (KG)"><Input mono type="number" min="1" value={form.weight} onChange={set("weight")} /></Field>
-        {showCost && <Field label="Purchase cost (₦)" hint="Leave blank if not known yet"><Input mono type="number" min="0" step="1" value={form.cost} onChange={set("cost")} /></Field>}
-        <Field label="Ranch"><Select value={form.ranch} onChange={set("ranch")}>{ranches.map((r) => <option key={r}>{r}</option>)}</Select></Field>
-        <Field label="Pen"><Input value={form.pen} onChange={set("pen")} maxLength={30} /></Field>
-        <Field label="Health"><Select value={form.health} onChange={set("health")}><option>Healthy</option><option>Under Observation</option></Select></Field>
-        <Field label="Acquired On"><Input type="date" max={today} value={form.acquiredOn} onChange={set("acquiredOn")} /></Field>
+    <Modal title="Add Livestock" onClose={onClose}>
+      <form onSubmit={save} className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Animal type"><Select value={form.species} onChange={set("species")}><option>Cattle</option><option>Goat</option><option>Sheep</option></Select></Field>
+          <Field label="How many? (1–50)"><Input mono type="number" min="1" max="50" step="1" value={form.count} onChange={set("count")} /></Field>
+          <Field label="Weight each (KG)"><Input mono type="number" min="1" step="0.1" value={form.weight} onChange={set("weight")} autoFocus /></Field>
+          {showCost && <Field label="Purchase cost / price (₦)" hint="Optional"><Input mono type="number" min="0" step="1" value={form.cost} onChange={set("cost")} placeholder="e.g. 450000" /></Field>}
+          <div className={showCost ? "col-span-2" : ""}><Field label="Ranch"><Select value={form.ranch} onChange={set("ranch")}>{ranches.map((r) => <option key={r}>{r}</option>)}</Select></Field></div>
+        </div>
+
+        <button type="button" onClick={() => setMore((m) => !m)} className="f-body text-xs font-semibold hover:underline" style={{ color: C.burgundy }}>
+          {more ? "Hide extra details ▲" : "Optional details (Breed, Sex, Age, Pen, Health) ▼"}
+        </button>
+
+        {more && (
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t" style={{ borderColor: C.line }}>
+            <Field label="Breed">
+              <Input list="breeds" value={form.breed} onChange={set("breed")} maxLength={60} />
+              <datalist id="breeds">{BREEDS[form.species].map((b) => <option key={b} value={b} />)}</datalist>
+            </Field>
+            <Field label="Sex"><Select value={form.sex} onChange={set("sex")}><option>Male</option><option>Female</option></Select></Field>
+            <Field label="Age (years)"><Input mono type="number" step="0.1" min="0" value={form.age} onChange={set("age")} /></Field>
+            <Field label="Pen"><Input value={form.pen} onChange={set("pen")} maxLength={30} /></Field>
+            <Field label="Health"><Select value={form.health} onChange={set("health")}><option>Healthy</option><option>Under Observation</option></Select></Field>
+            <Field label="Acquired On"><Input type="date" max={today} value={form.acquiredOn} onChange={set("acquiredOn")} /></Field>
+          </div>
+        )}
+        <Btn type="submit" icon={Check} disabled={!valid} busy={busy} full>
+          {count > 1 ? `Add ${count} ${form.species}` : "Add to Livestock"}
+        </Btn>
+      </form>
+    </Modal>
+  );
+}
+
+/** Update Weight, Cost/Price, and Status for multiple animals on one screen. */
+function BulkLivestockModal({ animals, ranches, showCost, onClose, actions }) {
+  const [edits, setEdits] = useState({}); // { [id]: { weight?, cost?, status?, ranch? } }
+  const [progress, setProgress] = useState(null);
+  const [errors, setErrors] = useState([]);
+  const setField = (id, key, val) => setEdits((p) => ({ ...p, [id]: { ...(p[id] || {}), [key]: val } }));
+
+  const changed = animals.map((a) => {
+    const e = edits[a.id];
+    if (!e) return null;
+    const body = {};
+    if (e.weight !== undefined && e.weight !== "" && Number(e.weight) > 0 && Number(e.weight) !== a.weight) body.weight = Number(e.weight);
+    if (showCost && e.cost !== undefined && e.cost !== "" && Number.isInteger(Number(e.cost)) && Number(e.cost) >= 0 && Number(e.cost) !== a.acquisitionCost) body.cost = Number(e.cost);
+    if (e.status && e.status !== a.status) body.status = e.status;
+    if (e.ranch && e.ranch !== a.location) body.ranch = e.ranch;
+    return Object.keys(body).length ? { id: a.id, body } : null;
+  }).filter(Boolean);
+
+  const save = async () => {
+    setErrors([]);
+    const errs = [];
+    for (const [i, ch] of changed.entries()) {
+      setProgress(`Saving ${i + 1} of ${changed.length} — ${ch.id}`);
+      try { await api(`/livestock/${encodeURIComponent(ch.id)}`, { method: "PATCH", body: ch.body }); }
+      catch (err) { errs.push(`${ch.id}: ${err.message}`); }
+    }
+    setProgress(null);
+    await actions.refresh();
+    if (errs.length) setErrors(errs);
+    else { actions.notify(`Updated ${changed.length} livestock record${changed.length === 1 ? "" : "s"}`); onClose(); }
+  };
+
+  return (
+    <Modal title="Bulk Edit Livestock (Weights, Costs & Status)" onClose={progress ? () => {} : onClose} wide>
+      <div className="rounded-xl border divide-y max-h-[52vh] overflow-y-auto mb-4" style={{ borderColor: C.border }}>
+        {animals.map((a) => {
+          const e = edits[a.id] || {};
+          return (
+            <div key={a.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center px-3 py-2.5" style={{ borderColor: C.line }}>
+              <div className="sm:col-span-3 min-w-0">
+                <div className="f-mono text-sm font-semibold" style={{ color: C.burgundy }}>{a.id}</div>
+                <div className="f-body text-xs truncate" style={{ color: C.muted }}>{a.species} · {a.breed}</div>
+              </div>
+              <div className="sm:col-span-2">
+                <Input mono type="number" min="1" step="0.1" value={e.weight ?? ""} placeholder={`${a.weight} KG`} aria-label={`${a.id} weight`}
+                  onChange={(ev) => setField(a.id, "weight", ev.target.value)} />
+              </div>
+              {showCost && (
+                <div className="sm:col-span-2">
+                  <Input mono type="number" min="0" step="1" value={e.cost ?? ""} placeholder={a.acquisitionCost == null ? "Cost ₦" : String(a.acquisitionCost)} aria-label={`${a.id} cost`}
+                    onChange={(ev) => setField(a.id, "cost", ev.target.value)} />
+                </div>
+              )}
+              <div className={showCost ? "sm:col-span-2" : "sm:col-span-3"}>
+                <Select value={e.ranch ?? a.location} onChange={(ev) => setField(a.id, "ranch", ev.target.value)}>
+                  {ranches.map((r) => <option key={r}>{r}</option>)}
+                </Select>
+              </div>
+              <div className={showCost ? "sm:col-span-3" : "sm:col-span-4"}>
+                <Select value={e.status ?? a.status} onChange={(ev) => setField(a.id, "status", ev.target.value)}>
+                  {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                </Select>
+              </div>
+            </div>
+          );
+        })}
       </div>
-      <Btn icon={Check} disabled={!valid} busy={busy} onClick={save} full>Add to Livestock Register</Btn>
+      {errors.length > 0 && <div className="f-body text-xs mb-3 rounded-lg px-3 py-2" style={{ background: "#F5E4E2", color: C.danger }}>{errors.map((x) => <div key={x}>{x}</div>)}</div>}
+      {progress && <p className="f-body text-xs mb-3" style={{ color: C.muted }}>{progress}</p>}
+      <Btn full icon={Check} busy={!!progress} disabled={!changed.length} onClick={save}>
+        {changed.length ? `Save ${changed.length} Update${changed.length === 1 ? "" : "s"}` : "Type any weight, cost, ranch or status to update"}
+      </Btn>
     </Modal>
   );
 }
@@ -320,6 +439,7 @@ function ProcessingModal({ animal, locations, onClose, onComplete }) {
   const scale = useScale();
   const [weighInto, setWeighInto] = useState("premium");
   const [weighed, setWeighed] = useState([]); // log of trays weighed on the scale
+  const [showChart, setShowChart] = useState(false);
 
   const complete = () => run(async () => {
     const r = await onComplete({ animal: animal.id, location, outputs: v });
@@ -377,28 +497,36 @@ function ProcessingModal({ animal, locations, onClose, onComplete }) {
         ))}
       </div>
 
-      <div className="rounded-2xl p-4 sm:p-6 mb-6 overflow-hidden" style={{ background: C.charcoal }}>
-        <div className="f-body text-[10px] uppercase tracking-widest mb-4 text-center" style={{ color: C.goldLight }}>Cutting Chart — Where Every Kilogram Goes</div>
-        <div className="flex flex-col items-center">
-          <FlowNode label="LIVE ANIMAL" value={`${animal.weight} KG`} color={C.cream} />
-          <FlowArrow />
-          <FlowNode label="SALEABLE MEAT" value={`${saleable} KG`} color={C.goldLight} />
-          <FlowArrow />
-          <div className="flex gap-2 flex-wrap justify-center mb-3">
-            {fields.map(([k, l]) => v[k] > 0 && (
-              <div key={k} className="rounded-lg px-3 py-2 text-center" style={{ background: C.charcoal2, border: `1px solid ${C.charcoal3}` }}>
-                <div className="f-body text-[9px] uppercase" style={{ color: C.mutedLight }}>{l}</div>
-                <div className="f-mono text-sm font-semibold" style={{ color: C.cream }}>{v[k]} KG</div>
-              </div>
-            ))}
-          </div>
-          <FlowArrow />
-          <div className="flex gap-6">
-            <FlowNode label="BY-PRODUCTS" value={`${byproducts} KG`} color={C.mutedLight} small />
-            <FlowNode label="WASTE" value={`${v.waste} KG`} color={C.burgundyLight} small />
+      <div className="mb-4">
+        <button type="button" onClick={() => setShowChart((s) => !s)} className="f-body text-xs font-semibold hover:underline" style={{ color: C.burgundy }}>
+          {showChart ? "Hide Cutting Yield Diagram ▲" : "Show Cutting Yield Diagram ▼"}
+        </button>
+      </div>
+
+      {showChart && (
+        <div className="rounded-2xl p-4 sm:p-6 mb-6 overflow-hidden" style={{ background: C.charcoal }}>
+          <div className="f-body text-[10px] uppercase tracking-widest mb-4 text-center" style={{ color: C.goldLight }}>Cutting Chart — Where Every Kilogram Goes</div>
+          <div className="flex flex-col items-center">
+            <FlowNode label="LIVE ANIMAL" value={`${animal.weight} KG`} color={C.cream} />
+            <FlowArrow />
+            <FlowNode label="SALEABLE MEAT" value={`${saleable} KG`} color={C.goldLight} />
+            <FlowArrow />
+            <div className="flex gap-2 flex-wrap justify-center mb-3">
+              {fields.map(([k, l]) => v[k] > 0 && (
+                <div key={k} className="rounded-lg px-3 py-2 text-center" style={{ background: C.charcoal2, border: `1px solid ${C.charcoal3}` }}>
+                  <div className="f-body text-[9px] uppercase" style={{ color: C.mutedLight }}>{l}</div>
+                  <div className="f-mono text-sm font-semibold" style={{ color: C.cream }}>{v[k]} KG</div>
+                </div>
+              ))}
+            </div>
+            <FlowArrow />
+            <div className="flex gap-6">
+              <FlowNode label="BY-PRODUCTS" value={`${byproducts} KG`} color={C.mutedLight} small />
+              <FlowNode label="WASTE" value={`${v.waste} KG`} color={C.burgundyLight} small />
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {over && <p className="f-body text-xs mb-3" style={{ color: C.danger }}>The outputs add up to {total} KG — more than the {animal.weight} KG live weight. Check the scale readings.</p>}
       <Btn icon={Check} busy={busy} disabled={over || saleable <= 0} onClick={complete}>Complete Batch & Update Inventory</Btn>

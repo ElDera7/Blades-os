@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Pencil, Check, Archive, RotateCcw, Snowflake, Beef, Package, Lock, ShoppingCart, ShieldCheck, Receipt, Download } from "lucide-react";
+import { Plus, Pencil, Check, Archive, RotateCcw, Snowflake, Beef, Package, Lock, ShoppingCart, ShieldCheck, Receipt, Download, SlidersHorizontal } from "lucide-react";
 import { C, nairaFmt, qtyFmt } from "../lib/theme.js";
 import { PROCESSING_SKUS } from "../shared/permissions.js";
 import { SectionHeader, Btn, StatusPill, Modal, Field, Input, Select, Card, Table, Empty, useBusy } from "../components/ui.jsx";
+import { InsideRoomModal } from "./Inventory.jsx";
 import { exportScaleCsv } from "../lib/scale.jsx";
 
 const TABS = [["products", "Products", Package], ["locations", "Storage Locations", Snowflake], ["ranches", "Ranches", Beef]];
@@ -10,11 +11,14 @@ const TABS = [["products", "Products", Package], ["locations", "Storage Location
 export function SetupView({ data, actions, permit }) {
   const canProducts = permit("products.edit");
   const showCost = permit("costs.view");
+  const canRoomEdit = permit("stock.receive") || permit("stock.adjust.direct") || canProducts;
+  const inventory = (data.inventory || []).filter((i) => i.trackStock !== false);
+  const locations = data.meta?.locations || [];
   const [tab, setTab] = useState("products");
   const tabs = [...TABS, ["receipt", "Receipt & Till", Receipt], ...(permit("controls.manage") ? [["controls", "Controls", ShieldCheck]] : [])];
   useEffect(() => { try { localStorage.setItem("bladeos.setupVisited", "1"); } catch {} }, []);
   const [showRetired, setShowRetired] = useState(false);
-  const [modal, setModal] = useState(null); // { kind, item? }
+  const [modal, setModal] = useState(null); // { kind, item?, loc? }
   const setup = data.setup;
   const list = (setup[tab] || []).filter((x) => showRetired || x.active);
   const retiredCount = (setup[tab] || []).filter((x) => !x.active).length;
@@ -31,6 +35,7 @@ export function SetupView({ data, actions, permit }) {
     <div>
       {modal?.kind === "product" && <ProductForm item={modal.item} categories={categories} onClose={() => setModal(null)} actions={actions} />}
       {modal?.kind === "place" && <PlaceForm tab={tab} item={modal.item} onClose={() => setModal(null)} actions={actions} />}
+      {modal?.kind === "room" && <InsideRoomModal inventory={inventory} locations={locations} initialLocation={modal.loc} canStock={canRoomEdit} canPrice={canProducts} showCost={showCost} onClose={() => setModal(null)} actions={actions} />}
 
       <SectionHeader eyebrow="System" title="Business Setup" action={
         <div className="flex gap-2">
@@ -127,6 +132,9 @@ export function SetupView({ data, actions, permit }) {
                   <td className="px-5 py-3"><StatusPill status={x.active ? "Active" : "Inactive"} /></td>
                   <td className="px-5 py-3">
                     <div className="flex gap-1 justify-end">
+                      {tab === "locations" && x.active && canRoomEdit && (
+                        <Btn small variant="ghost" icon={SlidersHorizontal} onClick={() => setModal({ kind: "room", loc: x.name })}>Stock & Prices</Btn>
+                      )}
                       {x.active && <Btn label="Edit" small variant="ghost" icon={Pencil} onClick={() => setModal({ kind: "place", item: x })} />}
                       <Btn label={x.active ? "Retire" : "Restore"} small variant="ghost" icon={x.active ? Archive : RotateCcw} onClick={() => toggle(x)} disabled={x.active && count > 0} />
                     </div>
@@ -155,6 +163,7 @@ function ProductForm({ item, categories, onClose, actions }) {
     image: item?.image ?? "", trackStock: item?.trackStock ?? true,
   });
   const [busy, run] = useBusy();
+  const [more, setMore] = useState(false);
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
   const autoSku = f.name.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
   const int = (v) => v !== "" && Number.isInteger(Number(v)) && Number(v) >= 0;
@@ -182,9 +191,6 @@ function ProductForm({ item, categories, onClose, actions }) {
       <form onSubmit={submit} className="space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <div className="col-span-2"><Field label="Name"><Input value={f.name} onChange={set("name")} required maxLength={60} autoFocus /></Field></div>
-          <Field label="SKU" hint={isNew ? (f.sku ? "Letters, numbers, dashes" : `Auto: ${autoSku || "—"}`) : "Can't be changed"}>
-            <Input mono value={isNew ? f.sku : item.sku} onChange={set("sku")} disabled={!isNew} maxLength={24} placeholder={autoSku} />
-          </Field>
           <Field label="Category">
             <Input list="cats" value={f.category} onChange={set("category")} required maxLength={30} />
             <datalist id="cats">{categories.map((c) => <option key={c} value={c} />)}</datalist>
@@ -194,28 +200,40 @@ function ProductForm({ item, categories, onClose, actions }) {
               <option value="KG">Weight (KG)</option><option value="Unit">Unit (each)</option><option value="Pack">Pack</option>
             </Select>
           </Field>
-          <Field label={`Minimum stock (${f.unit})`}><Input mono type="number" min="0" value={f.min} onChange={set("min")} /></Field>
-          <Field label="Shelf life (days)" hint="Default use-by for new stock"><Input mono type="number" min="1" max="730" step="1" value={f.shelfLife} onChange={set("shelfLife")} /></Field>
           <Field label={`Selling price (₦/${f.unit})`}><Input mono type="number" min="0" step="1" value={f.price} onChange={set("price")} required /></Field>
           <Field label={`Cost price (₦/${f.unit})`}><Input mono type="number" min="0" step="1" value={f.costPrice} onChange={set("costPrice")} required /></Field>
-          <Field label="Barcode (EAN / UPC)" hint="Scan it into this box" error={f.barcode && !/^\d{8,14}$/.test(f.barcode.trim()) ? "8–14 digits" : null}>
-            <Input mono value={f.barcode} onChange={set("barcode")} maxLength={14} inputMode="numeric" placeholder="optional" aria-label="Barcode"
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Tab") { if (e.key === "Enter") e.preventDefault(); } }} />
-          </Field>
-          <Field label="PLU" hint="Number on scale labels and the till keypad"><Input mono type="number" min="1" max="99999" step="1" value={f.plu} onChange={set("plu")} placeholder={isNew ? "auto" : ""} /></Field>
-          <Field label="VAT (%)" hint="0 for exempt basic food; price includes VAT"><Input mono type="number" min="0" max="100" step="0.5" value={f.vatRate} onChange={set("vatRate")} /></Field>
-          <div className="col-span-2"><Field label="Photo" hint="/products/<file> (in the app) or an https:// link — shown on the POS tile"
-            error={f.image.trim() && !/^(\/products\/[\w.-]+|https:\/\/\S+)$/.test(f.image.trim()) ? "Use /products/<file> or https://…" : null}>
-            <div className="flex items-center gap-3">
-              {f.image.trim() && <img src={f.image.trim()} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" style={{ background: C.cream2 }} onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />}
-              <Input value={f.image} onChange={set("image")} maxLength={300} placeholder="/products/beef.png" />
-            </div>
-          </Field></div>
-          <label className="col-span-2 flex items-start gap-2.5 f-body text-sm cursor-pointer" style={{ color: C.ink }}>
-            <input type="checkbox" checked={f.trackStock} onChange={(e) => setF((p) => ({ ...p, trackStock: e.target.checked }))} className="mt-0.5 w-4 h-4" style={{ accentColor: C.burgundy }} />
-            <span>Count stock for this item<span className="block text-xs" style={{ color: C.muted }}>Untick for services and items you don't count (e.g. sealing) — they can always be sold.</span></span>
-          </label>
+          <Field label="PLU" hint="Scale & till keypad number"><Input mono type="number" min="1" max="99999" step="1" value={f.plu} onChange={set("plu")} placeholder={isNew ? "auto" : ""} /></Field>
+          <Field label={`Minimum stock (${f.unit})`}><Input mono type="number" min="0" value={f.min} onChange={set("min")} /></Field>
         </div>
+
+        <button type="button" onClick={() => setMore((m) => !m)} className="f-body text-xs font-semibold hover:underline" style={{ color: C.burgundy }}>
+          {more ? "Hide extra product settings ▲" : "More settings (SKU, Barcode, VAT, Shelf life, Photo) ▼"}
+        </button>
+
+        {more && (
+          <div className="grid grid-cols-2 gap-4 pt-2 border-t" style={{ borderColor: C.line }}>
+            <Field label="SKU" hint={isNew ? (f.sku ? "Letters, numbers, dashes" : `Auto: ${autoSku || "—"}`) : "Can't be changed"}>
+              <Input mono value={isNew ? f.sku : item.sku} onChange={set("sku")} disabled={!isNew} maxLength={24} placeholder={autoSku} />
+            </Field>
+            <Field label="Shelf life (days)" hint="Default use-by for new stock"><Input mono type="number" min="1" max="730" step="1" value={f.shelfLife} onChange={set("shelfLife")} /></Field>
+            <Field label="Barcode (EAN / UPC)" hint="Scan it into this box" error={f.barcode && !/^\d{8,14}$/.test(f.barcode.trim()) ? "8–14 digits" : null}>
+              <Input mono value={f.barcode} onChange={set("barcode")} maxLength={14} inputMode="numeric" placeholder="optional" aria-label="Barcode"
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Tab") { if (e.key === "Enter") e.preventDefault(); } }} />
+            </Field>
+            <Field label="VAT (%)" hint="0 for exempt basic food"><Input mono type="number" min="0" max="100" step="0.5" value={f.vatRate} onChange={set("vatRate")} /></Field>
+            <div className="col-span-2"><Field label="Photo" hint="/products/<file> (in the app) or an https:// link — shown on the POS tile"
+              error={f.image.trim() && !/^(\/products\/[\w.-]+|https:\/\/\S+)$/.test(f.image.trim()) ? "Use /products/<file> or https://…" : null}>
+              <div className="flex items-center gap-3">
+                {f.image.trim() && <img src={f.image.trim()} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" style={{ background: C.cream2 }} onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />}
+                <Input value={f.image} onChange={set("image")} maxLength={300} placeholder="/products/beef.png" />
+              </div>
+            </Field></div>
+            <label className="col-span-2 flex items-start gap-2.5 f-body text-sm cursor-pointer" style={{ color: C.ink }}>
+              <input type="checkbox" checked={f.trackStock} onChange={(e) => setF((p) => ({ ...p, trackStock: e.target.checked }))} className="mt-0.5 w-4 h-4" style={{ accentColor: C.burgundy }} />
+              <span>Count stock for this item<span className="block text-xs" style={{ color: C.muted }}>Untick for services and items you don't count (e.g. sealing) — they can always be sold.</span></span>
+            </label>
+          </div>
+        )}
         <div className="f-body text-xs" style={{ color: C.muted }}>
           Gross margin: <span className="f-mono font-semibold" style={{ color: margin > 0 ? C.ok : C.danger }}>{margin}%</span>
           {!isNew && " · Price changes apply to new sales only."}

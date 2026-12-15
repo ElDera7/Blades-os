@@ -244,7 +244,7 @@ export default function App() {
   };
 
   const actions = {
-    addAnimal: (body) => act(() => api("/livestock", { method: "POST", body }), (r) => `${r.code} added to the livestock register`),
+    addAnimal: (body) => act(() => api("/livestock", { method: "POST", body }), (r) => r.count > 1 ? `${r.count} animals added (${r.codes[0]}…)` : `${r.code} added to the livestock register`),
     updateAnimal: (code, body) => act(() => api(`/livestock/${encodeURIComponent(code)}`, { method: "PATCH", body }), `${code} updated`),
     processBatch: (body) => act(() => api("/processing", { method: "POST", body }), (r) => `Batch ${r.code} completed — ${r.yield}% yield, ${r.saleable} KG added to inventory`),
     transfer: (body) => act(() => api("/inventory/transfer", { method: "POST", body }), (r) => `${body.qty} of ${r.name} moved to ${body.to}`),

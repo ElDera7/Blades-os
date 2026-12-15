@@ -168,8 +168,20 @@ export function Select({ children, ...props }) {
   return <select {...props} className={`${inputCls} f-body`} style={{ borderColor: C.input, "--tw-ring-color": C.goldLight }}>{children}</select>;
 }
 
-export function Card({ children, className = "", pad = true }) {
-  return <div className={`rounded-2xl border ${pad ? "p-4 sm:p-5" : "overflow-hidden"} ${className}`} style={{ background: "#fff", borderColor: C.border }}>{children}</div>;
+export function Card({ children, className = "", pad = true, onClick, ...props }) {
+  return (
+    <div
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(e); } } : undefined}
+      className={`rounded-2xl border ${pad ? "p-4 sm:p-5" : "overflow-hidden"} ${className}`}
+      style={{ background: "#fff", borderColor: C.border }}
+      {...props}
+    >
+      {children}
+    </div>
+  );
 }
 
 /**
