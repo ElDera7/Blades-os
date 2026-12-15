@@ -26,7 +26,6 @@ TRUNCATE TABLE
   email_sends,
   customers,
   content_posts,
-  content_calendar,
   campaigns,
   temperature_logs,
   haccp_runs,
