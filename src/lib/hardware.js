@@ -78,59 +78,90 @@ const qtyTxt = (q, unit) => (unit === "KG" ? `${Number(q).toLocaleString("en-NG"
 
 export function receiptBlocks(profile = {}, r, { copy = false } = {}) {
   const when = (r.at instanceof Date ? r.at : new Date(r.at)).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-  const b = [{ t: "title", text: profile.name || "Blades & Butchers" }];
-  if (profile.tagline) b.push({ t: "center", text: profile.tagline });
+  const b = [
+    { t: "drule" },
+    { t: "title", text: (profile.name || "Blades & Butchers").toUpperCase() },
+  ];
+  if (profile.tagline) b.push({ t: "center", text: profile.tagline.toUpperCase(), bold: true });
   if (profile.address) b.push({ t: "center", text: profile.address });
-  if (profile.phone) b.push({ t: "center", text: `Tel ${profile.phone}` });
-  if (profile.tin) b.push({ t: "center", text: `TIN ${profile.tin}` });
-  if (copy) b.push({ t: "badge", text: "COPY - REPRINT" });
-  b.push({ t: "rule" },
-    { t: "row", left: "Receipt", right: r.code }, { t: "row", left: "Date", right: when },
-    { t: "row", left: "Served by", right: r.cashier || "" }, { t: "row", left: "Customer", right: r.customer || "Walk-in" }, { t: "rule" });
+  if (profile.phone) b.push({ t: "center", text: `Tel: ${profile.phone}` });
+  if (profile.website) b.push({ t: "center", text: profile.website });
+  if (profile.tin) b.push({ t: "center", text: `TIN: ${profile.tin}` });
+  b.push({ t: "drule" });
+  b.push({ t: "badge", text: copy ? "COPY - REPRINT" : (r.later ? "ORDER - PAYMENT PENDING" : "OFFICIAL SALES RECEIPT") });
+  b.push(
+    { t: "row", left: "Receipt #", right: r.code, bold: true },
+    { t: "row", left: "Date", right: when },
+    { t: "row", left: "Cashier", right: r.cashier || "Staff" },
+    { t: "row", left: "Customer", right: r.customer || "Walk-in" },
+    { t: "rule" },
+    { t: "row", left: "ITEM / DETAILS", right: "AMOUNT", bold: true },
+    { t: "rule" }
+  );
   for (const l of r.lines) {
     b.push({ t: "row", left: `${l.name}${l.vat ? " *" : ""}`, right: n(l.total), bold: true });
-    b.push({ t: "text", text: `  ${qtyTxt(l.qty, l.unit)} x ${n(l.price)}` });
-    if (l.discount) b.push({ t: "text", text: `  Discount -${n(l.discount)}` });
+    b.push({ t: "text", text: `  ${qtyTxt(l.qty, l.unit)} x ${n(l.price)}/${l.unit}` });
+    if (l.discount) b.push({ t: "text", text: `  Item discount: -${n(l.discount)}` });
   }
-  b.push({ t: "rule" }, { t: "row", left: "Subtotal", right: n(r.gross) });
-  if (r.discount) b.push({ t: "row", left: "Discount", right: `-${n(r.discount)}` });
-  b.push({ t: "total", left: "TOTAL", right: n(r.total) });
-  if (r.tax) b.push({ t: "row", left: "VAT included (*)", right: n(r.tax) });
   b.push({ t: "rule" });
-  if (r.later) b.push({ t: "row", left: "PAYMENT PENDING", right: "", bold: true });
-  for (const t of r.tenders || []) b.push({ t: "row", left: `${t.method}${t.tendered && t.tendered !== t.amount ? " tendered" : ""}${t.ref ? ` (${t.ref})` : ""}`, right: n(t.tendered || t.amount) });
-  if (r.change) b.push({ t: "total", left: "CHANGE", right: n(r.change) });
-  b.push({ t: "qr", data: r.code }, { t: "center", text: profile.receiptFooter || "Thank you!" }, { t: "center", text: "Keep this receipt for refunds." });
+  b.push({ t: "row", left: `Items (${r.lines.length}) · Subtotal`, right: n(r.gross) });
+  if (r.discount) b.push({ t: "row", left: "Discount", right: `-${n(r.discount)}` });
+  if (r.tax) b.push({ t: "row", left: "VAT included (*)", right: n(r.tax) });
+  b.push({ t: "drule" }, { t: "total", left: "TOTAL", right: n(r.total) }, { t: "drule" });
+  if (r.later) b.push({ t: "badge", text: "PAYMENT PENDING" });
+  for (const t of r.tenders || []) {
+    b.push({ t: "row", left: `Paid (${t.method})${t.ref ? ` · ${t.ref}` : ""}`, right: n(t.tendered || t.amount) });
+  }
+  if (r.change) b.push({ t: "total", left: "CHANGE DUE", right: n(r.change) });
+  b.push(
+    { t: "rule" },
+    { t: "qr", data: r.code },
+    { t: "center", text: `Ref: ${r.code}` },
+    { t: "center", text: profile.receiptFooter || "Thank you for choosing Blades & Butchers!", bold: true },
+    { t: "center", text: "Please keep this receipt for refunds or inquiries." }
+  );
   return b;
 }
 
 export function reportBlocks(r) {
-  const b = [{ t: "title", text: `${r.type} REPORT` },
-    { t: "row", left: "Till", right: r.code }, { t: "row", left: "Cashier", right: r.cashier }, { t: "row", left: "Opened", right: r.openedAt }];
+  const b = [{ t: "drule" }, { t: "title", text: `${r.type} REPORT` }, { t: "drule" },
+    { t: "row", left: "Till", right: r.code, bold: true }, { t: "row", left: "Cashier", right: r.cashier }, { t: "row", left: "Opened", right: r.openedAt }];
   if (r.closedAt) b.push({ t: "row", left: "Closed", right: r.closedAt });
-  b.push({ t: "row", left: "Printed", right: r.printedAt }, { t: "rule" },
+  b.push({ t: "row", left: "Printed", right: r.printedAt }, { t: "drule" },
     { t: "row", left: "Sales", right: String(r.sales.count) }, { t: "row", left: "Gross", right: n(r.sales.gross) },
-    { t: "row", left: "Discounts", right: `-${n(r.sales.discounts)}` }, { t: "total", left: "Net sales", right: n(r.sales.net) },
-    { t: "row", left: "VAT included", right: n(r.sales.tax) }, { t: "rule" }, { t: "text", text: "Tenders", bold: true });
+    { t: "row", left: "Discounts", right: `-${n(r.sales.discounts)}` }, { t: "drule" }, { t: "total", left: "NET SALES", right: n(r.sales.net) }, { t: "drule" },
+    { t: "row", left: "VAT included", right: n(r.sales.tax) }, { t: "rule" }, { t: "text", text: "TENDERS", bold: true });
   for (const t of r.tenders) b.push({ t: "row", left: `${t.method} (${t.orders})`, right: n(t.amount) });
-  b.push({ t: "text", text: "Refunds", bold: true });
+  b.push({ t: "rule" }, { t: "text", text: "REFUNDS", bold: true });
   if (!r.refunds.length) b.push({ t: "text", text: "  None" });
   for (const t of r.refunds) b.push({ t: "row", left: t.method, right: `-${n(t.amount)}` });
   for (const d of r.discountsByReason || []) b.push({ t: "row", left: `Disc: ${d.reason} (${d.n})`, right: n(d.amount) });
   b.push({ t: "row", left: "Cleared tickets", right: `${r.voided.tickets} (${n(r.voided.value)})` });
   if (r.cash) {
     b.push({ t: "rule" }, { t: "row", left: "Float", right: n(r.cash.float) }, { t: "row", left: "Cash taken", right: n(r.cash.cashIn) },
-      { t: "row", left: "Cash refunds", right: `-${n(r.cash.cashOut)}` }, { t: "total", left: "Expected in drawer", right: n(r.cash.expected) });
+      { t: "row", left: "Cash refunds", right: `-${n(r.cash.cashOut)}` }, { t: "drule" }, { t: "total", left: "EXPECTED IN DRAWER", right: n(r.cash.expected) });
     if (r.cash.counted != null) b.push({ t: "row", left: "Counted", right: n(r.cash.counted) }, { t: "row", left: "Variance", right: n(r.cash.variance) });
   }
   return b;
 }
 
 export function testBlocks(profile = {}) {
-  return [{ t: "title", text: profile.name || "Blades & Butchers" }, { t: "center", text: "PRINTER TEST" }, { t: "rule" },
-    { t: "row", left: "Left text", right: "Right text" }, { t: "row", left: "Naira sign", right: "₦12,345" },
-    { t: "total", left: "BIG TOTAL", right: "₦99,999" }, { t: "rule" }, { t: "qr", data: "BLADEOS-TEST" },
-    { t: "center", text: "If this prints cleanly, receipts are ready." }];
+  return [
+    { t: "drule" },
+    { t: "title", text: (profile.name || "Blades & Butchers").toUpperCase() },
+    ...(profile.tagline ? [{ t: "center", text: profile.tagline.toUpperCase(), bold: true }] : []),
+    ...(profile.address ? [{ t: "center", text: profile.address }] : []),
+    ...(profile.phone ? [{ t: "center", text: `Tel: ${profile.phone}` }] : []),
+    { t: "drule" },
+    { t: "badge", text: "PRINTER TEST RECEIPT" },
+    { t: "row", left: "Beef Topside (1.000 KG)", right: "N12,900", bold: true },
+    { t: "text", text: "  1.000 KG x N12,900/KG" },
+    { t: "drule" },
+    { t: "total", left: "SAMPLE TOTAL", right: "N12,900" },
+    { t: "drule" },
+    { t: "qr", data: "BLADEOS-TEST" },
+    { t: "center", text: "Licon 80mm printer connected and styled!", bold: true },
+  ];
 }
 
 /* ---------------------------------------------------------------- HTML renderer */
@@ -140,23 +171,24 @@ export async function blocksToHtml(blocks, { paper = 80, title = "Receipt" } = {
   const parts = [];
   for (const k of blocks) {
     if (k.t === "title") parts.push(`<h1>${esc(k.text)}</h1>`);
-    else if (k.t === "center") parts.push(`<p class="c">${esc(k.text)}</p>`);
+    else if (k.t === "center") parts.push(`<p class="c${k.bold ? " b" : ""}">${esc(k.text)}</p>`);
     else if (k.t === "badge") parts.push(`<div class="badge">${esc(k.text)}</div>`);
     else if (k.t === "text") parts.push(`<div class="${k.bold ? "b" : ""}">${esc(k.text).replace(/^ {2}/, "&nbsp;&nbsp;")}</div>`);
     else if (k.t === "row") parts.push(`<div class="row${k.bold ? " b" : ""}"><span>${esc(k.left)}</span><span>${esc(k.right)}</span></div>`);
     else if (k.t === "total") parts.push(`<div class="row t"><span>${esc(k.left)}</span><span>${esc(k.right)}</span></div>`);
     else if (k.t === "rule") parts.push(`<div class="hr"></div>`);
+    else if (k.t === "drule") parts.push(`<div class="dhr"></div>`);
     else if (k.t === "qr") {
       try { parts.push(`<img alt="" width="90" height="90" src="data:image/svg+xml;utf8,${encodeURIComponent(await QRCode.toString(k.data, { type: "svg", margin: 0 }))}">`); } catch { /* skip */ }
     }
   }
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
     @page{size:${paper}mm auto;margin:0}*{box-sizing:border-box}
-    body{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:${paper === 58 ? 10.5 : 12}px;width:${width}mm;margin:0 auto;padding:4px 2px 10px;color:#000}
-    h1{font-size:${paper === 58 ? 14 : 16}px;text-align:center;margin:2px 0}.c{text-align:center;margin:1px 0}.b{font-weight:bold}
-    .row{display:flex;justify-content:space-between;gap:6px}.row span:last-child{text-align:right;white-space:nowrap}
-    .t{font-size:${paper === 58 ? 13 : 15}px;font-weight:bold;margin:3px 0}.hr{border-top:1px dashed #000;margin:5px 0}
-    .badge{font-weight:bold;text-align:center;border:1px solid #000;padding:2px;margin:4px 0}img{display:block;margin:6px auto}
+    body{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:${paper === 58 ? 10.5 : 12}px;line-height:1.35;width:${width}mm;margin:0 auto;padding:6px 4px 12px;color:#000}
+    h1{font-size:${paper === 58 ? 15 : 18}px;letter-spacing:0.5px;text-align:center;margin:4px 0 2px}.c{text-align:center;margin:2px 0}.b{font-weight:bold}
+    .row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}.row span:last-child{text-align:right;white-space:nowrap}
+    .t{font-size:${paper === 58 ? 14 : 16}px;font-weight:bold;margin:4px 0}.hr{border-top:1px dashed #000;margin:6px 0}.dhr{border-top:2px solid #000;margin:6px 0}
+    .badge{font-weight:bold;text-align:center;border:1.5px solid #000;padding:3px 4px;margin:6px 0;letter-spacing:0.4px}img{display:block;margin:8px auto 4px}
   </style></head><body>${parts.join("")}</body></html>`;
 }
 
@@ -219,7 +251,7 @@ export function blocksToEscPos(blocks, { paper = 80, drawer = false } = {}) {
   if (drawer) bytes(ESC, 0x70, 0x00, 0x19, 0xfa);              // kick drawer pin 2 first, so it opens while printing
   for (const k of blocks) {
     if (k.t === "title") { bytes(ESC, 0x61, 1, GS, 0x21, 0x11, ESC, 0x45, 1); wrap(k.text, cols / 2).forEach((x) => line(x)); bytes(GS, 0x21, 0x00, ESC, 0x45, 0, ESC, 0x61, 0); }
-    else if (k.t === "center" || k.t === "badge") { bytes(ESC, 0x61, 1); if (k.t === "badge") bytes(ESC, 0x45, 1); wrap(k.text, cols).forEach((x) => line(x)); bytes(ESC, 0x45, 0, ESC, 0x61, 0); }
+    else if (k.t === "center" || k.t === "badge") { bytes(ESC, 0x61, 1); if (k.t === "badge" || k.bold) bytes(ESC, 0x45, 1); wrap(k.t === "badge" ? `[ ${k.text} ]` : k.text, cols).forEach((x) => line(x)); bytes(ESC, 0x45, 0, ESC, 0x61, 0); }
     else if (k.t === "text") {
       const indent = (/^ */.exec(k.text) || [""])[0];
       if (k.bold) bytes(ESC, 0x45, 1); wrap(k.text.trim(), cols - indent.length).forEach((x) => line(indent + x)); if (k.bold) bytes(ESC, 0x45, 0);
@@ -227,6 +259,7 @@ export function blocksToEscPos(blocks, { paper = 80, drawer = false } = {}) {
     else if (k.t === "row") { if (k.bold) bytes(ESC, 0x45, 1); row(k.left, k.right); if (k.bold) bytes(ESC, 0x45, 0); }
     else if (k.t === "total") { bytes(ESC, 0x45, 1, GS, 0x21, 0x01); row(k.left, k.right); bytes(GS, 0x21, 0x00, ESC, 0x45, 0); }
     else if (k.t === "rule") line("-".repeat(cols));
+    else if (k.t === "drule") line("=".repeat(cols));
     else if (k.t === "qr") {
       const d = [...toPrinterText(k.data)].map((c) => c.charCodeAt(0)); const len = d.length + 3;
       bytes(ESC, 0x61, 1,
